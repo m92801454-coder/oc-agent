@@ -1,0 +1,103 @@
+name: oc-task
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "What to do or ask"
+        required: true
+        type: string
+      model:
+        description: "Model as provider/model"
+        required: false
+        default: "freeagg/auto-coding"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: oc-task
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install OpenCode
+        run: npm i -g @opencode/cli
+
+      - name: Run the task
+        env:
+          TASK: ${{ inputs.task }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          STATUS=0
+          opencode run --standalone --auto --archived --format json \
+            -m "$MODEL" "$TASK" > /tmp/run.jsonl 2>/tmp/run.err || STATUS=$?
+          echo "$STATUS" > /tmp/status
+          jq -r 'select(.type=="text") | .part.text' /tmp/run.jsonl > /tmp/answer.txt 2>/dev/null || true
+          jq -r 'select(.type=="step_finish") | "tokens: in=\(.part.tokens.input) out=\(.part.tokens.output) cost=\(.part.cost)"' /tmp/run.jsonl > /tmp/meta.txt 2>/dev/null || true
+          echo "status=$STATUS bytes=$(wc -c < /tmp/answer.txt)"
+          cat /tmp/meta.txt
+          tail -20 /tmp/run.err
+
+      - name: Write the answer into the repo
+        env:
+          TASK: ${{ inputs.task }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          python3 - <<'PY'
+          import datetime, os, pathlib
+          task = os.environ["TASK"]
+          model = os.environ["MODEL"]
+          run = os.environ.get("GITHUB_RUN_ID", "0")
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+          stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+          def read(p, limit=None):
+              try:
+                  t = pathlib.Path(p).read_text(errors="replace")
+                  return t[-limit:] if limit else t
+              except Exception:
+                  return ""
+          ans = read("/tmp/answer.txt")
+          status = read("/tmp/status").strip() or "?"
+          err = read("/tmp/run.err", 4000)
+          meta = read("/tmp/meta.txt")
+          out = [f"<!-- run {run} -->", "# Answer", "",
+                 f"- run: [{run}](https://github.com/{repo}/actions/runs/{run})",
+                 f"- at: {stamp}", f"- model: {model}", "",
+                 "## Task", "", "```", task, "```", "", "## Answer", ""]
+          if ans.strip():
+              out.append(ans.strip())
+          else:
+              out += ["_No answer text._", "", f"Exit status: {status}", "", "```", err.strip(), "```"]
+          if meta.strip():
+              out += ["", meta.strip()]
+          text = "\n".join(out).rstrip() + "\n"
+          pathlib.Path("answer.md").write_text(text)
+          pathlib.Path("answers").mkdir(exist_ok=True)
+          pathlib.Path("answers", f"{stamp}.md").write_text(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(text)
+          PY
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add answer.md answers
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+            exit 0
+          fi
+          git commit -m "answer $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
