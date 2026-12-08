@@ -90,14 +90,17 @@ jobs:
           PY
 
       - name: Commit and push
+        env:
+          TASK: ${{ inputs.task }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add answer.md answers
+          git add -A
           if git diff --cached --quiet; then
             echo "nothing to commit"
             exit 0
           fi
-          git commit -m "answer $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          MSG=$(printf '%s' "$TASK" | tr '\n' ' ' | cut -c1-60)
+          git commit -m "oc-task: $MSG"
           git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"
