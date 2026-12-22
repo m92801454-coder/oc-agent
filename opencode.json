@@ -42,13 +42,10 @@
       },
       "models": {
         "gemini-3.5-flash-lite": {
-          "name": "Gemini 3.5 Flash Lite (google)"
+          "name": "gemini-3.5-flash-lite (google)"
         },
-        "gemini-flash-latest": {
-          "name": "Gemini Flash Latest (google)"
-        },
-        "gemini-pro-latest": {
-          "name": "Gemini Pro Latest (google)"
+        "gemini-flash-lite-latest": {
+          "name": "gemini-flash-lite-latest (google)"
         }
       }
     }
