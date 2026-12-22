@@ -1,0 +1,7 @@
+{
+  "tag": "testdispatch1",
+  "at": "2026-12-22T20:45:00.037120+00:00",
+  "model": "google/gemini-3.5-flash",
+  "text": "خطأ: Model unavailable: google/gemini-3.5-flash",
+  "task": "ping"
+}

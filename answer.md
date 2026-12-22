@@ -1,1 +1,1 @@
-أهلاً يا باشا، hello! 👋 إزيك النهاردة؟
+خطأ: Model unavailable: google/gemini-3.5-flash
