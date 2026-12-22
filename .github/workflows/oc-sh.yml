@@ -1,0 +1,58 @@
+name: oc-sh
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Unique run tag"
+        required: true
+        type: string
+      command:
+        description: "Bash command to run on the Linux runner"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: oc-sh
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run shell command
+        env:
+          CMD: ${{ inputs.command }}
+        run: |
+          mkdir -p sh_out
+          TAG=$(echo "${{ inputs.tag }}" | tr -cd 'A-Za-z0-9_-')
+          set +e
+          bash -c "$CMD" > /tmp/out.txt 2>&1
+          RC=$?
+          set -e
+          OUT=$(head -c 3000 /tmp/out.txt)
+          python3 - "$TAG" "$RC" <<'PY'
+          import json, os, sys
+          tag, rc = sys.argv[1], int(sys.argv[2])
+          out = open("/tmp/out.txt", errors="replace").read()[:3500]
+          os.makedirs("sh_out", exist_ok=True)
+          with open(f"sh_out/{tag}.json", "w") as f:
+              json.dump({"tag": tag, "exit": rc, "out": out}, f, ensure_ascii=False)
+          print(f"exit={rc} out_bytes={len(out)}")
+          PY
+
+      - name: Commit result
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A sh_out
+          if git diff --cached --quiet; then echo "nothing"; exit 0; fi
+          git commit -m "oc-sh: ${{ inputs.tag }}"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
+          git push origin "HEAD:${GITHUB_REF_NAME}"
