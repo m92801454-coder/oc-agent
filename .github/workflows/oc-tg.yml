@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Unique tag for the answer file"
+        description: "Unique run tag"
         required: true
         type: string
       text:
-        description: "User message"
+        description: "User message or task"
         required: true
         type: string
       model:
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -38,47 +38,131 @@ jobs:
       - name: Install OpenCode
         run: npm i -g @opencode/cli
 
-      - name: Run with Linux tools
+      - name: Prepare tools and prompt
         env:
           TEXT: ${{ inputs.text }}
-          MODEL: ${{ inputs.model }}
-          TAG: ${{ inputs.tag }}
         run: |
-          mkdir -p tg_out
-          cat > /tmp/oc_prompt.txt <<'PROMPT'
-          أنت مساعد شخصي للمستخدم، طالب في الثانوية، بتكلم مصري بسيط وقصير ومباشر (١ إلى ٣ جمل، من غير عناوين ولا جداول).
-          أنت شغّال على سيرفر لينوكس حقيقي وعندك أدوات shell و curl و python و web search.
-          للبحث على الويب استخدم: curl -sL -A "Mozilla/5.0" "https://www.bing.com/search?q=..." أو websearch.sh الموجود في مجلد tg-bot لو متاح.
-          لو احتجت تختبر حاجة أو تشغّل أمر، شغّله فعلاً بالأداة shell وابني على النتيجة.
-          كل الحاجات لازم تفضل مجانية للأبد، مفيش اشتراكات مدفوعة ولا بطاقة بنكية.
-          لو حاجة مش متأكد منها قولها بصراحة، ومتبعتش أسرار أو مفاتيح في الرد.
-          PROMPT
-          sed -i 's/^          //' /tmp/oc_prompt.txt
-          PROMPT_TEXT=$(cat /tmp/oc_prompt.txt)
-          FULL="$PROMPT_TEXT"$'\n\n'"$TEXT"
+          mkdir -p tg_out tools
+          cat > tools/websearch.sh <<'EOF'
+          #!/bin/bash
+          Q=${1:?query required}
+          N=${2:-6}
+          python3 - "$Q" "$N" <<'PY'
+          import base64, html, re, sys, urllib.parse, urllib.request
+          q, n = sys.argv[1], int(sys.argv[2])
+          UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+          def clean(s):
+              return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", s))).strip()
+          def get(u):
+              return urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": UA}), timeout=20).read().decode("utf-8", "replace")
+          def blink(u):
+              if "bing.com/ck/a?" in u:
+                  m = re.search(r"[?&]u=a1([A-Za-z0-9_-]+)", u)
+                  if m:
+                      s = m.group(1) + "=" * (-len(m.group(1)) % 4)
+                      try: return base64.urlsafe_b64decode(s).decode("utf-8", "replace")
+                      except Exception: pass
+              return u
+          try:
+              body = get("https://www.bing.com/search?q=" + urllib.parse.quote(q) + "&setlang=en")
+              out = []
+              for blk in re.split(r'(?=<li class="b_algo")', body)[1:]:
+                  m = re.search(r"<h2[^>]*>\s*<a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", blk, re.S)
+                  if not m: continue
+                  p = re.search(r'<p class="b_lineclamp[^"]*"[^>]*>(.*?)</p>', blk, re.S)
+                  out.append("- " + clean(m.group(2)) + "\n  " + blink(html.unescape(m.group(1))) + "\n  " + (clean(p.group(1))[:300] if p else ""))
+                  if len(out) >= n: break
+              print("\n".join(out) if out else "no results")
+          except Exception as e:
+              print("search error:", e)
+          PY
+          EOF
+          chmod +x tools/websearch.sh
+          cat > tools/webfetch.sh <<'EOF'
+          #!/bin/bash
+          U=${1:?url required}
+          N=${2:-6000}
+          python3 - "$U" "$N" <<'PY'
+          import html, re, sys, urllib.request
+          u, n = sys.argv[1], int(sys.argv[2])
+          if not u.startswith("http"):
+              print("only http/https URLs"); sys.exit(0)
+          try:
+              raw = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=20).read().decode("utf-8", "replace")
+          except Exception as e:
+              print("fetch error:", e); sys.exit(0)
+          raw = re.sub(r"(?is)<(script|style|noscript|svg).*?</\1>", " ", raw)
+          raw = re.sub(r"(?is)<br\s*/?>|</(p|div|li|h[1-6]|tr)>", "\n", raw)
+          txt = html.unescape(re.sub(r"<[^>]+>", "", raw))
+          txt = re.sub(r"[ \t]+", " ", txt)
+          txt = re.sub(r"\n\s*\n+", "\n", txt).strip()
+          print(txt[:n])
+          PY
+          EOF
+          chmod +x tools/webfetch.sh
+          {
+            echo "أنت مساعد شخصي للمستخدم، طالب في الثانوية، بيتكلم مصري بسيط وقصير ومباشر (١ إلى ٣ جمل، من غير عناوين ولا جداول)."
+            echo "أنت شغال على سيرفر لينوكس كامل وعندك أداة shell لتشغيل الأوامر واختبار الحاجات."
+            echo "للبحث على الويب شغّل: bash tools/websearch.sh \"الاستعلام\""
+            echo "لجلب صفحة ويب: bash tools/webfetch.sh \"https://...\""
+            echo "كل الحاجات مجانية للأبد، مفيش بطاقة بنكية ولا اشتراكات مدفوعة، ومتبعتش أسرار أو مفاتيح في الرد."
+            echo "لو حاجة مش متأكد منها قولها بصراحة."
+            echo ""
+            echo "سؤال المستخدم:"
+            printf '%s' "$TEXT"
+          } > prompt.txt
+
+      - name: Run the task
+        env:
+          MODEL: ${{ inputs.model }}
+        run: |
           STATUS=0
           opencode run --standalone --archived --auto --format json \
-            -m "$MODEL" "$FULL" > /tmp/run.jsonl 2>/tmp/run.err || STATUS=$?
+            -m "$MODEL" "$(cat prompt.txt)" > /tmp/run.jsonl 2>/tmp/run.err || STATUS=$?
           jq -r 'select(.type=="text") | .part.text' /tmp/run.jsonl > /tmp/answer.txt 2>/dev/null || true
-          python3 - "$TAG" "$STATUS" "$MODEL" <<'PY'
-          import json, pathlib, sys
-          tag, status, model = sys.argv[1], sys.argv[2], sys.argv[3]
-          ans = pathlib.Path("/tmp/answer.txt").read_text(errors="replace").strip()
-          err = pathlib.Path("/tmp/run.err").read_text(errors="replace")[-1200:]
-          if not ans:
-              ans = "حصل خطأ في التشغيل (status=" + status + "): " + err[-400:]
-          pathlib.Path("tg_out", f"{tag}.json").write_text(
-              json.dumps({"text": ans, "status": status, "model": model}, ensure_ascii=False, indent=2),
-              encoding="utf-8")
-          pathlib.Path("answer.md").write_text(ans + "\n", encoding="utf-8")
+          jq -r 'select(.type=="error") | .error.message' /tmp/run.jsonl > /tmp/error.txt 2>/dev/null || true
+          echo "status=$STATUS answer_bytes=$(wc -c < /tmp/answer.txt) error_bytes=$(wc -c < /tmp/error.txt)"
+          tail -10 /tmp/run.err
+
+      - name: Save answer
+        env:
+          TAG: ${{ inputs.tag }}
+          TEXT: ${{ inputs.text }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, pathlib, re
+          tag = re.sub(r'[^A-Za-z0-9_-]', '', os.environ["TAG"])
+          def read(p):
+              try: return pathlib.Path(p).read_text(errors="replace")
+              except Exception: return ""
+          ans = read("/tmp/answer.txt").strip()
+          err = read("/tmp/error.txt").strip()
+          out = {
+            "tag": tag,
+            "at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "model": os.environ["MODEL"],
+            "text": ans or ("خطأ: " + err[:400] if err else "مفيش رد من النموذج"),
+            "task": os.environ["TEXT"][:2000],
+          }
+          pathlib.Path("tg_out").mkdir(exist_ok=True)
+          pathlib.Path("tg_out", f"{tag}.json").write_text(json.dumps(out, ensure_ascii=False, indent=2))
+          pathlib.Path("answer.md").write_text(out["text"] + "\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(out["text"] + "\n")
           PY
 
-      - name: Commit the answer
+      - name: Commit and push
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          if git diff --cached --quiet; then exit 0; fi
-          git commit -m "oc-tg answer"
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+            exit 0
+          fi
+          git commit -m "oc-tg: $TAG"
           git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"
