@@ -8,14 +8,48 @@
         "baseURL": "https://free-agg.a77601588.workers.dev/v1"
       },
       "models": {
-        "auto-coding": { "name": "auto-coding (DeepSeek/Qwen)" },
-        "auto-long": { "name": "auto-long (1M context)" },
-        "auto": { "name": "auto" },
-        "runcrate::deepseek-ai/DeepSeek-V4.1-Flash": { "name": "DeepSeek V4.1 Flash 1M" },
-        "runcrate::deepseek-ai/DeepSeek-V4-Pro": { "name": "DeepSeek V4 Pro 1M" },
-        "runcrate::zai-org/GLM-5.3-Flash": { "name": "GLM 5.3 Flash 1M" },
-        "runcrate::Qwen/Qwen3.8-Flash": { "name": "Qwen 3.8 Flash 1M" },
-        "groq::qwen/qwen3.8-27b": { "name": "Qwen3.8 27B (Groq)" }
+        "auto-coding": {
+          "name": "auto-coding (DeepSeek/Qwen)"
+        },
+        "auto-long": {
+          "name": "auto-long (1M context)"
+        },
+        "auto": {
+          "name": "auto"
+        },
+        "runcrate::deepseek-ai/DeepSeek-V4.1-Flash": {
+          "name": "DeepSeek V4.1 Flash 1M"
+        },
+        "runcrate::deepseek-ai/DeepSeek-V4-Pro": {
+          "name": "DeepSeek V4 Pro 1M"
+        },
+        "runcrate::zai-org/GLM-5.3-Flash": {
+          "name": "GLM 5.3 Flash 1M"
+        },
+        "runcrate::Qwen/Qwen3.8-Flash": {
+          "name": "Qwen 3.8 Flash 1M"
+        },
+        "groq::qwen/qwen3.8-27b": {
+          "name": "Qwen3.8 27B (Groq)"
+        }
+      }
+    },
+    "google": {
+      "name": "google",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://generativelanguage.googleapis.com/v1beta/openai/"
+      },
+      "models": {
+        "gemini-3.5-flash-lite": {
+          "name": "Gemini 3.5 Flash Lite (google)"
+        },
+        "gemini-flash-latest": {
+          "name": "Gemini Flash Latest (google)"
+        },
+        "gemini-pro-latest": {
+          "name": "Gemini Pro Latest (google)"
+        }
       }
     }
   }

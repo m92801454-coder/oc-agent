@@ -38,6 +38,11 @@ jobs:
       - name: Install OpenCode
         run: npm i -g @opencode/cli
 
+      - name: Inject Google API key into opencode config
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+        run: python3 inject_google_key.py
+
       - name: Prepare tools and prompt
         env:
           TEXT: ${{ inputs.text }}
