@@ -1,0 +1,84 @@
+name: oc-tg
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Unique tag for the answer file"
+        required: true
+        type: string
+      text:
+        description: "User message"
+        required: true
+        type: string
+      model:
+        description: "Model as provider/model"
+        required: false
+        default: "opencode/big-pickle"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: oc-tg
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install OpenCode
+        run: npm i -g @opencode/cli
+
+      - name: Run with Linux tools
+        env:
+          TEXT: ${{ inputs.text }}
+          MODEL: ${{ inputs.model }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p tg_out
+          cat > /tmp/oc_prompt.txt <<'PROMPT'
+          أنت مساعد شخصي للمستخدم، طالب في الثانوية، بتكلم مصري بسيط وقصير ومباشر (١ إلى ٣ جمل، من غير عناوين ولا جداول).
+          أنت شغّال على سيرفر لينوكس حقيقي وعندك أدوات shell و curl و python و web search.
+          للبحث على الويب استخدم: curl -sL -A "Mozilla/5.0" "https://www.bing.com/search?q=..." أو websearch.sh الموجود في مجلد tg-bot لو متاح.
+          لو احتجت تختبر حاجة أو تشغّل أمر، شغّله فعلاً بالأداة shell وابني على النتيجة.
+          كل الحاجات لازم تفضل مجانية للأبد، مفيش اشتراكات مدفوعة ولا بطاقة بنكية.
+          لو حاجة مش متأكد منها قولها بصراحة، ومتبعتش أسرار أو مفاتيح في الرد.
+          PROMPT
+          sed -i 's/^          //' /tmp/oc_prompt.txt
+          PROMPT_TEXT=$(cat /tmp/oc_prompt.txt)
+          FULL="$PROMPT_TEXT"$'\n\n'"$TEXT"
+          STATUS=0
+          opencode run --standalone --archived --auto --format json \
+            -m "$MODEL" "$FULL" > /tmp/run.jsonl 2>/tmp/run.err || STATUS=$?
+          jq -r 'select(.type=="text") | .part.text' /tmp/run.jsonl > /tmp/answer.txt 2>/dev/null || true
+          python3 - "$TAG" "$STATUS" "$MODEL" <<'PY'
+          import json, pathlib, sys
+          tag, status, model = sys.argv[1], sys.argv[2], sys.argv[3]
+          ans = pathlib.Path("/tmp/answer.txt").read_text(errors="replace").strip()
+          err = pathlib.Path("/tmp/run.err").read_text(errors="replace")[-1200:]
+          if not ans:
+              ans = "حصل خطأ في التشغيل (status=" + status + "): " + err[-400:]
+          pathlib.Path("tg_out", f"{tag}.json").write_text(
+              json.dumps({"text": ans, "status": status, "model": model}, ensure_ascii=False, indent=2),
+              encoding="utf-8")
+          pathlib.Path("answer.md").write_text(ans + "\n", encoding="utf-8")
+          PY
+
+      - name: Commit the answer
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "oc-tg answer"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
